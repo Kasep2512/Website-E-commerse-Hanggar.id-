@@ -9,3 +9,4 @@ private/kyc/*
 !private/kyc/.gitkeep
 uploads/*
 !uploads/.gitkeep
+make_admin.py
