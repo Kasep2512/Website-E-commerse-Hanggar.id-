@@ -30,15 +30,24 @@ def register(user: RegisterRequest, db: sqlite3.Connection = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=400, detail="Email sudah terdaftar")
 
+# fungsi login di app/routers/auth.py
 @router.post("/login")
 def login(user: LoginRequest, db: sqlite3.Connection = Depends(get_db)):
-    cursor = db.execute("SELECT id, email , password_hash, tier_id FROM users WHERE email = ?", (user.email,))
-    db_user = cursor.fetchone()
+    db_user = db.execute(
+        "SELECT id, email, password_hash, tier_id, is_active, token_version FROM users WHERE email = ?",
+        (user.email.strip().lower(),),
+    ).fetchone()
 
     if not db_user or not verify_password(db_user["password_hash"], user.password):
         raise HTTPException(status_code=401, detail="Email atau password salah")
+    if db_user["is_active"] != 1:
+        raise HTTPException(status_code=403, detail="Akun sedang dinonaktifkan")
 
-    token = create_access_token({"sub": db_user["email"], "id": db_user["id"], "tier": db_user["tier_id"]})
+    token = create_access_token({
+        "sub": str(db_user["id"]),
+        "id": db_user["id"],
+        "tv": db_user["token_version"],
+    })
     return {"access_token": token, "token_type": "bearer"}
 
 @router.get("/discord/login")

@@ -1,33 +1,46 @@
 # app/dependencies.py
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+import sqlite3
 import jwt
-from app.auth import SECRET_KEY, ALGORITHM
+from fastapi import Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+from app.config import SECRET_KEY, ALGORITHM
+from app.database import get_db
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
-def get_current_user(token: str = Depends(oauth2_scheme)):
+
+def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: sqlite3.Connection = Depends(get_db),
+):
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id: int = payload.get("id")
-        tier_id: int = payload.get("tier")
-        if user_id is None or tier_id is None:
+        user_id = payload.get("id")
+        token_version = payload.get("tv")
+        if user_id is None or token_version is None:
             raise HTTPException(status_code=401, detail="Token tidak valid")
-        return {"id": user_id, "tier": tier_id}
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Sesi telah berakhir, silahkan login kembali")
+        raise HTTPException(status_code=401, detail="Sesi telah berakhir, silakan login kembali")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Token tidak valid")
 
+    db_user = db.execute(
+        "SELECT id, tier_id, is_active, token_version FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    if not db_user or db_user["is_active"] != 1 or db_user["token_version"] != token_version:
+        raise HTTPException(status_code=401, detail="Sesi tidak valid atau akun dinonaktifkan")
+
+    return {"id": db_user["id"], "tier": db_user["tier_id"]}
+
+
 def require_tier_1(current_user: dict = Depends(get_current_user)):
-    """Memastikan user minimal Tier 1 (Penjual terverifikasi)"""
-    # Asumsi: id 1 = Tier 0, id 2 = Tier 1, id 3 = Tier 2, id 4 = Admin
     if current_user["tier"] < 2:
-        raise HTTPException(status_code=403, detail="Akses ditolak: Anda harus memverifikasi KYC untuk menjadi si Penjual")
+        raise HTTPException(status_code=403, detail="Akses ditolak: Wajib verifikasi KYC Penjual")
     return current_user
 
+
 def require_admin(current_user: dict = Depends(get_current_user)):
-    """Memastikan user adalah Admin"""
     if current_user["tier"] != 4:
-        raise HTTPException(status_code=403, detail="Akses ditolak: Fitur khusus Administrator")
+        raise HTTPException(status_code=403, detail="Akses ditolak: Khusus Administrator")
     return current_user

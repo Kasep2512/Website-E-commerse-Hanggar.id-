@@ -1,41 +1,55 @@
 # db/migrate.py
-import sqlite3
-import os
+import sys
+from pathlib import Path
 
-DB_PATH = "db/hanggar.db"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-def run_migrations():
+from app.database import db_session
+
+SQL_FILES = [
+    PROJECT_ROOT / "db" / "001_initial_schema.sql",
+    PROJECT_ROOT / "db" / "002_kyc_schema.sql",
+]
+
+
+def _ensure_column(conn, table: str, column: str, definition: str) -> None:
+    cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        print(f"Menambahkan kolom {table}.{column}...")
+
+
+def run_migrations() -> None:
     print("Memulai proses migrasi...")
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    with db_session() as conn:
+        try:
+            for sql_file in SQL_FILES:
+                print(f"Menjalankan {sql_file.name}...")
+                conn.executescript(sql_file.read_text(encoding="utf-8"))
 
-    # Hubungkan tanpa dict factory untuk eksekusi skrip mentah
-    conn = sqlite3.connect(DB_PATH)
+            # Hardening kolom user untuk revokasi token & status aktif
+            _ensure_column(conn, "users", "is_active", "INTEGER NOT NULL DEFAULT 1")
+            _ensure_column(conn, "users", "token_version", "INTEGER NOT NULL DEFAULT 1")
 
-    try:
-        # Eksekusi 001_initial_schema.sql
-        print("Menjalankan 001_initial_schema.sql...")
-        with open("db/001_initial_schema.sql", "r", encoding="utf-8") as f:
-            conn.executescript(f.read())
-            
-        # Eksekusi 002_kyc_schema.sql (TAMBAHAN BARU)
-        print("Menjalankan 002_kyc_schema.sql...")
-        with open("db/002_kyc_schema.sql", "r", encoding="utf-8") as f:
-            conn.executescript(f.read())
+            # Seed tier standar
+            conn.executemany(
+                "INSERT OR IGNORE INTO tiers (id, name, description) VALUES (?, ?, ?)",
+                [
+                    (1, "Tier 0", "Pembeli"),
+                    (2, "Tier 1", "Penjual Terverifikasi"),
+                    (3, "Tier 2", "Trusted Builder"),
+                    (4, "Admin", "Administrator Sistem"),
+                ],
+            )
+            conn.commit()
+            print("Migrasi selesai dengan sukses!")
+        except sqlite3.Error:
+            conn.rollback()
+            raise
 
-        # Masukkan data bawaan untuk Tiers jika belum ada
-        conn.execute("INSERT OR IGNORE INTO tiers (id, name, description) VALUES (1, 'Tier 0', 'Pembeli')")
-        conn.execute("INSERT OR IGNORE INTO tiers (id, name, description) VALUES (2, 'Tier 1', 'Penjual Terverifikasi')")
-        conn.execute("INSERT OR IGNORE INTO tiers (id, name, description) VALUES (3, 'Tier 2', 'Trusted Builder')")
-        conn.execute("INSERT OR IGNORE INTO tiers (id, name, description) VALUES (4, 'Admin', 'Administrator Sistem')")
-        
-        conn.commit()
-        print("Migrasi selesai dengan sukses!")
-
-    except Exception as e:
-        print(f"Error saat migrasi: {e}")
-        conn.rollback()
-    finally:
-        conn.close()
 
 if __name__ == "__main__":
+    import sqlite3
     run_migrations()
